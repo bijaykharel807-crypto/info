@@ -215,6 +215,24 @@ class ErrorBoundary extends Component {
   }
 }
 
+function getSupabaseErrorMessage(err, fallback) {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
+function isMissingSchemaError(err) {
+  const code = err && typeof err === 'object' ? String(err.code || '') : '';
+  const message = getSupabaseErrorMessage(err, '');
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /schema cache|relation.*does not exist|could not find the table/i.test(message)
+  );
+}
+
 function getMillisFromTimestamp(ts) {
   if (!ts) return Date.now();
   const parsed = Date.parse(String(ts));
@@ -503,6 +521,8 @@ function DocumentWorkspace() {
   });
 
   const [errorBanner, setErrorBanner] = useState(null);
+  const [schemaMissing, setSchemaMissing] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
   const [filter, setFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -621,13 +641,20 @@ function DocumentWorkspace() {
         if (error) {
           throw error;
         }
+        setSchemaMissing(false);
         setDocuments(Array.isArray(data) ? data : []);
       } catch (err) {
-        setErrorBanner(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load documents. Verify your Supabase tables and RLS policies.',
-        );
+        if (isMissingSchemaError(err)) {
+          setSchemaMissing(true);
+          setErrorBanner(null);
+        } else {
+          setErrorBanner(
+            getSupabaseErrorMessage(
+              err,
+              'Unable to load documents. Verify your Supabase tables and RLS policies.',
+            ),
+          );
+        }
       } finally {
         if (!silent) {
           setLoadingDocs(false);
@@ -807,7 +834,7 @@ function DocumentWorkspace() {
         setSaveState('saved');
       } catch (error) {
         setSaveState('error');
-        setErrorBanner(error instanceof Error ? error.message : 'Unable to save document.');
+        setErrorBanner(getSupabaseErrorMessage(error, 'Unable to save document.'));
       }
     },
     [user],
@@ -888,7 +915,7 @@ function DocumentWorkspace() {
         if (error) throw error;
       }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+      setAuthError(getSupabaseErrorMessage(err, 'Authentication failed.'));
     } finally {
       setSigningIn(false);
     }
@@ -908,7 +935,7 @@ function DocumentWorkspace() {
       });
       if (error) throw error;
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setAuthError(getSupabaseErrorMessage(err, 'Google sign-in failed.'));
       setSigningIn(false);
     }
   };
@@ -991,7 +1018,11 @@ function DocumentWorkspace() {
         }, 60);
       }
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Unable to create document.');
+      if (isMissingSchemaError(err)) {
+        setSchemaMissing(true);
+      } else {
+        setErrorBanner(getSupabaseErrorMessage(err, 'Unable to create document.'));
+      }
     }
   };
 
@@ -1008,7 +1039,7 @@ function DocumentWorkspace() {
       }
       setConfirmDeleteId(null);
     } catch (error) {
-      setErrorBanner(error instanceof Error ? error.message : 'Unable to delete document.');
+      setErrorBanner(getSupabaseErrorMessage(error, 'Unable to delete document.'));
     }
   };
 
@@ -1119,7 +1150,7 @@ function DocumentWorkspace() {
       setUploadMode('create');
       setMobileSidebarOpen(false);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Unable to import file.');
+      setUploadError(getSupabaseErrorMessage(err, 'Unable to import file.'));
     } finally {
       setUploading(false);
     }
@@ -1192,7 +1223,7 @@ function DocumentWorkspace() {
       await updateSharingLists(nextShared, nextEditors);
       setShareEmail('');
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : 'Failed to update sharing.');
+      setShareError(getSupabaseErrorMessage(err, 'Failed to update sharing.'));
     } finally {
       setShareBusy(false);
     }
@@ -1214,7 +1245,7 @@ function DocumentWorkspace() {
 
       await updateSharingLists(currentShared, nextEditors);
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : 'Failed to update permission.');
+      setShareError(getSupabaseErrorMessage(err, 'Failed to update permission.'));
     } finally {
       setShareBusy(false);
     }
@@ -1231,7 +1262,7 @@ function DocumentWorkspace() {
       const nextEditors = currentEditors.filter((em) => em !== targetEmail);
       await updateSharingLists(nextShared, nextEditors);
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : 'Failed to revoke access.');
+      setShareError(getSupabaseErrorMessage(err, 'Failed to revoke access.'));
     } finally {
       setShareBusy(false);
     }
@@ -1747,7 +1778,55 @@ function DocumentWorkspace() {
           </div>
         )}
 
-        {!activeDoc ? (
+        {schemaMissing ? (
+          <main className="flex-1 overflow-y-auto flex items-center justify-center p-6">
+            <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
+              <div className="space-y-1.5">
+                <h1 className="text-xl font-bold text-slate-900">
+                  Create your Supabase tables
+                </h1>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  You are signed in, but the <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">documents</code> table does not exist in your Supabase project yet. Copy and run this SQL in your Supabase <strong>SQL Editor</strong>, then click Retry.
+                </p>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-900">
+                <div className="px-3.5 py-2 bg-slate-800 flex items-center justify-between text-xs text-slate-200">
+                  <span className="font-mono-nums">Supabase SQL Schema (RLS + Realtime)</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(SUPABASE_SCHEMA_SQL);
+                        setCopiedSql(true);
+                        window.setTimeout(() => setCopiedSql(false), 2000);
+                      } catch {
+                        setCopiedSql(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs font-medium text-white transition-colors"
+                  >
+                    {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
+                  </button>
+                </div>
+                <pre className="p-3.5 text-[11px] leading-relaxed text-slate-200 overflow-x-auto max-h-60 font-mono-nums">
+                  {SUPABASE_SCHEMA_SQL}
+                </pre>
+              </div>
+
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => void fetchDocuments()}
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                >
+                  Retry loading documents
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : !activeDoc ? (
           <main className="flex-1 flex items-center justify-center p-8">
             <div className="max-w-md text-center space-y-4">
               <FileText className="w-10 h-10 text-slate-300 mx-auto" />
