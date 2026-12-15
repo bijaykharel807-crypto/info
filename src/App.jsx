@@ -43,8 +43,15 @@ const MAX_SOURCE_FILENAME_LENGTH = 255;
 const MAX_COLLABORATORS = 10;
 
 // Inline Supabase Client Configuration (reads VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY)
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const rawSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '')
+  .trim()
+  .replace(/^["']+|["']+$/g, '');
+const supabaseUrl = rawSupabaseUrl
+  .replace(/\/(rest|auth|storage|realtime|functions)\/v1\/?.*$/i, '')
+  .replace(/\/+$/, '');
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '')
+  .trim()
+  .replace(/^["']+|["']+$/g, '');
 const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 const supabase = isSupabaseConfigured
