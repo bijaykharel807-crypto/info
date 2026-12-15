@@ -3,17 +3,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createClient } from '@supabase/supabase-js';
+import { EditorContent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Placeholder from '@tiptap/extension-placeholder';
 import {
   Bold,
   Check,
-  ChevronDown,
+  Copy,
   FilePlus2,
   FileText,
   Italic,
   List,
   ListOrdered,
   Lock,
+  LogOut,
   Menu,
   Redo2,
   RemoveFormatting,
@@ -29,147 +34,245 @@ import {
   X,
 } from 'lucide-react';
 
-const ACTIVE_USER_STORAGE_KEY = 'folio.activeUserId';
 const ACTIVE_DOC_STORAGE_KEY = 'folio.activeDocId';
-const LOCAL_STORE_STORAGE_KEY = 'folio.localStore.v1';
 const SUPPORTED_EXTENSIONS = ['.txt', '.md', '.html'];
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_TITLE_LENGTH = 200;
+const MAX_CONTENT_LENGTH = 200000;
+const MAX_SOURCE_FILENAME_LENGTH = 255;
+const MAX_COLLABORATORS = 10;
 
-function createSeedLocalStore() {
-  const now = new Date();
-  const minsAgo = (m) => new Date(now.getTime() - m * 60_000).toISOString();
+// Inline Supabase Client Configuration (reads VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY)
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-  return {
-    users: [
-      {
-        id: 'user-rita',
-        name: 'Rita Kharel',
-        email: 'ritakharel807@gmail.com',
-        roleTitle: 'Product Lead',
+const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
       },
-      {
-        id: 'user-maya',
-        name: 'Maya Chen',
-        email: 'maya.chen@folio.app',
-        roleTitle: 'Staff Engineer',
-      },
-      {
-        id: 'user-liam',
-        name: 'Liam Patel',
-        email: 'liam.patel@folio.app',
-        roleTitle: 'Design Director',
-      },
-      {
-        id: 'user-sofia',
-        name: 'Sofia Rossi',
-        email: 'sofia.rossi@folio.app',
-        roleTitle: 'Operations',
-      },
-    ],
-    documents: [
-      {
-        id: 'doc-q4-roadmap',
-        title: 'Q4 Product Architecture & Release Plan',
-        content:
-          '<h1>Q4 Release Priorities</h1>' +
-          '<p>This document outlines the core engineering and design deliverables for our upcoming release window. Keep updates concise so reviewers can scan status quickly.</p>' +
-          '<h2>1. Core Editing Experience</h2>' +
-          '<ul><li><strong>Rich-text formatting:</strong> Support bold, italic, underline, structural headings, and ordered or unordered lists.</li><li><strong>File ingestion:</strong> Convert uploaded <u>Markdown</u> and plain-text notes directly into editable drafts.</li></ul>' +
-          '<h2>2. Collaboration Milestones</h2>' +
-          '<ol><li>Finalize role-based document sharing between workspace members.</li><li>Verify persistent storage across browser refreshes.</li><li>Complete accessibility review for keyboard navigation.</li></ol>',
-        ownerId: 'user-rita',
-        ownerName: 'Rita Kharel',
-        ownerEmail: 'ritakharel807@gmail.com',
-        shares: [
-          {
-            userId: 'user-maya',
-            name: 'Maya Chen',
-            email: 'maya.chen@folio.app',
-            role: 'editor',
-            sharedAt: minsAgo(45),
-          },
-          {
-            userId: 'user-liam',
-            name: 'Liam Patel',
-            email: 'liam.patel@folio.app',
-            role: 'viewer',
-            sharedAt: minsAgo(30),
-          },
-        ],
-        sourceFileName: null,
-        createdAt: minsAgo(180),
-        updatedAt: minsAgo(12),
-      },
-      {
-        id: 'doc-design-notes',
-        title: 'Editorial Typography & Spacing Notes',
-        content:
-          '<h2>Layout Principles</h2>' +
-          '<p>Our workspace prioritizes <strong>calm readability</strong> and clear visual hierarchy over decorative chrome. Line lengths stay constrained around 68 characters for comfortable long-form drafting.</p>' +
-          '<h3>Checklist for Reviews</h3>' +
-          '<ul><li>Verify heading scale contrast between H1, H2, and body paragraphs.</li><li>Keep metadata unboxed and scannable with subtle separators.</li></ul>',
-        ownerId: 'user-liam',
-        ownerName: 'Liam Patel',
-        ownerEmail: 'liam.patel@folio.app',
-        shares: [
-          {
-            userId: 'user-rita',
-            name: 'Rita Kharel',
-            email: 'ritakharel807@gmail.com',
-            role: 'editor',
-            sharedAt: minsAgo(90),
-          },
-        ],
-        sourceFileName: null,
-        createdAt: minsAgo(240),
-        updatedAt: minsAgo(55),
-      },
-      {
-        id: 'doc-ops-runbook',
-        title: 'Incident Triage & Escalation Runbook',
-        content:
-          '<h1>On-Call Triage Protocol</h1>' +
-          '<p>Use this runbook when investigating elevated API latency or persistence errors during production hours.</p>' +
-          '<ol><li>Inspect recent deployment logs and confirm storage write permissions.</li><li>Verify read/write round-trips against the document API.</li><li>Post an incident summary to the engineering channel within 15 minutes.</li></ol>',
-        ownerId: 'user-maya',
-        ownerName: 'Maya Chen',
-        ownerEmail: 'maya.chen@folio.app',
-        shares: [
-          {
-            userId: 'user-rita',
-            name: 'Rita Kharel',
-            email: 'ritakharel807@gmail.com',
-            role: 'viewer',
-            sharedAt: minsAgo(120),
-          },
-        ],
-        sourceFileName: 'triage-runbook.md',
-        createdAt: minsAgo(360),
-        updatedAt: minsAgo(110),
-      },
-    ],
-  };
-}
+    })
+  : null;
 
-function readLocalStore() {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed?.users) && Array.isArray(parsed?.documents)) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Fall through to seed store
+const SUPABASE_SCHEMA_SQL = `-- Run this script in your Supabase project's SQL Editor
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text not null,
+  display_name text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.documents (
+  id uuid primary key default gen_random_uuid(),
+  title text not null default 'Untitled Document' check (char_length(title) <= 200),
+  content text not null default '<p></p>' check (char_length(content) <= 200000),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  owner_name text not null check (char_length(owner_name) <= 120),
+  owner_email text not null check (char_length(owner_email) <= 254),
+  shared_emails text[] not null default '{}' check (coalesce(array_length(shared_emails, 1), 0) <= 10),
+  editor_emails text[] not null default '{}' check (coalesce(array_length(editor_emails, 1), 0) <= 10),
+  source_file_name text not null default '' check (char_length(source_file_name) <= 255),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_documents_owner_id on public.documents (owner_id);
+create index if not exists idx_documents_shared_emails on public.documents using gin (shared_emails);
+create index if not exists idx_documents_updated_at on public.documents (updated_at desc);
+
+create or replace function public.set_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+create or replace function public.guard_document_update()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and auth.uid() is distinct from old.owner_id then
+    if new.owner_id is distinct from old.owner_id
+       or new.owner_email is distinct from old.owner_email
+       or new.owner_name is distinct from old.owner_name
+       or new.shared_emails is distinct from old.shared_emails
+       or new.editor_emails is distinct from old.editor_emails then
+      raise exception 'Only the document owner can change ownership or sharing permissions.';
+    end if;
+  end if;
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_documents_guard_update on public.documents;
+create trigger trg_documents_guard_update
+  before update on public.documents
+  for each row execute function public.guard_document_update();
+
+alter table public.profiles enable row level security;
+alter table public.documents enable row level security;
+
+drop policy if exists "profiles_select_own" on public.profiles;
+create policy "profiles_select_own" on public.profiles
+  for select to authenticated using (auth.uid() = id);
+
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own" on public.profiles
+  for insert to authenticated with check (auth.uid() = id);
+
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own" on public.profiles
+  for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
+
+drop policy if exists "documents_select_owner_or_shared" on public.documents;
+create policy "documents_select_owner_or_shared" on public.documents
+  for select to authenticated
+  using (auth.uid() = owner_id or lower(coalesce(auth.jwt() ->> 'email', '')) = any (shared_emails));
+
+drop policy if exists "documents_insert_owner" on public.documents;
+create policy "documents_insert_owner" on public.documents
+  for insert to authenticated with check (auth.uid() = owner_id);
+
+drop policy if exists "documents_update_owner_or_editor" on public.documents;
+create policy "documents_update_owner_or_editor" on public.documents
+  for update to authenticated
+  using (
+    auth.uid() = owner_id
+    or (lower(coalesce(auth.jwt() ->> 'email', '')) = any (shared_emails)
+        and lower(coalesce(auth.jwt() ->> 'email', '')) = any (editor_emails))
+  )
+  with check (
+    auth.uid() = owner_id
+    or (lower(coalesce(auth.jwt() ->> 'email', '')) = any (shared_emails)
+        and lower(coalesce(auth.jwt() ->> 'email', '')) = any (editor_emails))
+  );
+
+drop policy if exists "documents_delete_owner" on public.documents;
+create policy "documents_delete_owner" on public.documents
+  for delete to authenticated using (auth.uid() = owner_id);
+
+do $$
+begin
+  alter publication supabase_realtime add table public.documents;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;`;
+
+class ErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
   }
-  const seeded = createSeedLocalStore();
-  localStorage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(seeded));
-  return seeded;
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'An unexpected error occurred.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <h1 className="text-lg font-semibold text-slate-900">Something went wrong</h1>
+            <p className="text-sm text-slate-600 leading-relaxed break-words">
+              The workspace encountered an unexpected error. You can reload to reconnect.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+            >
+              Reload workspace
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
-function writeLocalStore(store) {
-  localStorage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(store));
+function getMillisFromTimestamp(ts) {
+  if (!ts) return Date.now();
+  const parsed = Date.parse(String(ts));
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
+function formatRelativeTime(ts) {
+  const diffMs = Date.now() - getMillisFromTimestamp(ts);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(getMillisFromTimestamp(ts)).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function getPlainTextStats(html) {
+  if (typeof document === 'undefined') {
+    return { words: 0, chars: 0, preview: '' };
+  }
+  const el = document.createElement('div');
+  el.innerHTML = html || '';
+  const text = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+  const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
+  return { words, chars: text.length, preview };
+}
+
+function getUserDisplayName(user) {
+  if (!user) return 'Workspace User';
+  const metaName =
+    user.user_metadata?.full_name ||
+    user.user_metadata?.name ||
+    user.user_metadata?.display_name;
+  return String(metaName || user.email?.split('@')[0] || 'Workspace User').slice(0, 120);
+}
+
+function getUserRoleForDoc(docRecord, user) {
+  if (!docRecord || !user) return null;
+  if (docRecord.owner_id === user.id) return 'owner';
+  const email = (user.email || '').toLowerCase();
+  if (!email) return null;
+  if (Array.isArray(docRecord.editor_emails) && docRecord.editor_emails.includes(email)) {
+    return 'editor';
+  }
+  if (Array.isArray(docRecord.shared_emails) && docRecord.shared_emails.includes(email)) {
+    return 'viewer';
+  }
+  return null;
+}
+
+function getFileExtension(fileName) {
+  const dot = fileName.lastIndexOf('.');
+  return dot >= 0 ? fileName.slice(dot).toLowerCase() : '';
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function escapeHtmlText(text) {
@@ -198,7 +301,7 @@ function formatInlineMd(line) {
   return escaped;
 }
 
-function convertClientFileToHtml(fileName, rawContent) {
+function convertFileToHtml(fileName, rawContent) {
   const ext = getFileExtension(fileName);
   if (ext === '.md') {
     const lines = rawContent.replace(/\r\n/g, '\n').split('\n');
@@ -240,7 +343,7 @@ function convertClientFileToHtml(fileName, rawContent) {
       }
       if (line.startsWith('> ')) {
         closeLists();
-        htmlParts.push(`<blockquote>${formatInlineMd(line.slice(2))}</blockquote>`);
+        htmlParts.push(`<blockquote><p>${formatInlineMd(line.slice(2))}</p></blockquote>`);
         continue;
       }
       if (/^[-*]\s+/.test(line)) {
@@ -252,7 +355,7 @@ function convertClientFileToHtml(fileName, rawContent) {
           htmlParts.push('<ul>');
           inUl = true;
         }
-        htmlParts.push(`<li>${formatInlineMd(line.replace(/^[-*]\s+/, ''))}</li>`);
+        htmlParts.push(`<li><p>${formatInlineMd(line.replace(/^[-*]\s+/, ''))}</p></li>`);
         continue;
       }
       if (/^\d+\.\s+/.test(line)) {
@@ -264,7 +367,7 @@ function convertClientFileToHtml(fileName, rawContent) {
           htmlParts.push('<ol>');
           inOl = true;
         }
-        htmlParts.push(`<li>${formatInlineMd(line.replace(/^\d+\.\s+/, ''))}</li>`);
+        htmlParts.push(`<li><p>${formatInlineMd(line.replace(/^\d+\.\s+/, ''))}</p></li>`);
         continue;
       }
       closeLists();
@@ -289,87 +392,121 @@ function convertClientFileToHtml(fileName, rawContent) {
   return blocks.map((block) => `<p>${escapeHtmlText(block).replace(/\n/g, '<br />')}</p>`).join('');
 }
 
-function formatRelativeTime(iso) {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+function normalizeTitle(rawTitle) {
+  const cleaned = String(rawTitle || '').trim().slice(0, MAX_TITLE_LENGTH);
+  return cleaned || 'Untitled Document';
 }
 
-function getPlainTextStats(html) {
-  if (typeof document === 'undefined') {
-    return { words: 0, chars: 0, preview: '' };
-  }
-  const el = document.createElement('div');
-  el.innerHTML = html;
-  const text = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
-  const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
-  const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
-  return { words, chars: text.length, preview };
+function normalizeContent(rawContent) {
+  const sanitized = sanitizeClientHtml(String(rawContent || '<p></p>'));
+  return sanitized.slice(0, MAX_CONTENT_LENGTH) || '<p></p>';
 }
 
-function getUserRoleForDoc(doc, userId) {
-  if (doc.ownerId === userId) return 'owner';
-  const share = doc.shares.find((s) => s.userId === userId);
-  return share ? share.role : null;
+function SupabaseSetupNotice() {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPABASE_SCHEMA_SQL);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+      <header className="h-14 px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-8">
+        <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          Folio
+        </span>
+        <span className="text-xs text-slate-500 hidden sm:inline">
+          Collaborative Rich-Text Workspace
+        </span>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center p-6">
+        <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl p-8 space-y-5">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Connect your Supabase project
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Supabase client logic is embedded in <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">src/App.jsx</code>. Complete these steps to enable Supabase Auth, Postgres storage, and sharing.
+            </p>
+          </div>
+
+          <ol className="space-y-2.5 text-sm text-slate-700 list-decimal pl-5">
+            <li>
+              Add <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">VITE_SUPABASE_URL</code> and{' '}
+              <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">VITE_SUPABASE_ANON_KEY</code> to your{' '}
+              <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">.env</code> file (see{' '}
+              <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">.env.example</code>).
+            </li>
+            <li>
+              Run the SQL schema below in your Supabase project&apos;s <strong>SQL Editor</strong> to create the{' '}
+              <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">profiles</code> and{' '}
+              <code className="font-mono-nums text-xs bg-slate-100 px-1.5 py-0.5 rounded">documents</code> tables with Row-Level Security.
+            </li>
+            <li>Restart the development server and reload this page.</li>
+          </ol>
+
+          <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-900">
+            <div className="px-3.5 py-2 bg-slate-800 flex items-center justify-between text-xs text-slate-200">
+              <span className="font-mono-nums">Supabase SQL Schema (RLS + Realtime)</span>
+              <button
+                type="button"
+                onClick={() => void handleCopySql()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs font-medium text-white transition-colors"
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'Copied' : 'Copy SQL'}</span>
+              </button>
+            </div>
+            <pre className="p-3.5 text-[11px] leading-relaxed text-slate-200 overflow-x-auto max-h-56 font-mono-nums">
+              {SUPABASE_SCHEMA_SQL}
+            </pre>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 text-xs text-slate-500">
+            Supported file imports: .txt, .md, .html (up to 2 MB) · Rich text powered by TipTap.
+          </div>
+        </div>
+      </main>
+    </div>
+  );
 }
 
-function getFileExtension(fileName) {
-  const dot = fileName.lastIndexOf('.');
-  return dot >= 0 ? fileName.slice(dot).toLowerCase() : '';
-}
+function DocumentWorkspace() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authMode, setAuthMode] = useState('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [authNotice, setAuthNotice] = useState(null);
 
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-export default function App() {
-  const [users, setUsers] = useState([]);
-  const [activeUserId, setActiveUserId] = useState(() => {
-    return localStorage.getItem(ACTIVE_USER_STORAGE_KEY) || '';
-  });
   const [documents, setDocuments] = useState([]);
+  const [loadingDocs, setLoadingDocs] = useState(false);
   const [activeDocId, setActiveDocId] = useState(() => {
     return localStorage.getItem(ACTIVE_DOC_STORAGE_KEY);
   });
 
-  const [loading, setLoading] = useState(true);
   const [errorBanner, setErrorBanner] = useState(null);
   const [filter, setFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   // Draft editing state
   const [draftTitle, setDraftTitle] = useState('');
-  const [draftContent, setDraftContent] = useState('');
+  const [draftContent, setDraftContent] = useState('<p></p>');
   const [isDirty, setIsDirty] = useState(false);
   const [saveState, setSaveState] = useState('idle');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-  const [editorStats, setEditorStats] = useState({
-    words: 0,
-    chars: 0,
-  });
-
-  // Rich-text toolbar state
-  const [formatState, setFormatState] = useState({
-    bold: false,
-    italic: false,
-    underline: false,
-    unorderedList: false,
-    orderedList: false,
-    block: 'p',
-  });
+  const [, setToolbarTick] = useState(0);
 
   // Upload modal state
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -386,118 +523,149 @@ export default function App() {
   const [shareError, setShareError] = useState(null);
   const [shareBusy, setShareBusy] = useState(false);
 
-  const editorRef = useRef(null);
   const loadedDocIdRef = useRef(null);
-  const loadedDocVersionRef = useRef('');
+  const lastAppliedContentRef = useRef('');
+  const isDirtyRef = useRef(false);
   const autosaveTimerRef = useRef(null);
   const fileInputRef = useRef(null);
-  const localModeRef = useRef(false);
-
-  const apiRequest = useCallback(async (url, options, fallbackHandler) => {
-    if (localModeRef.current) {
-      return fallbackHandler();
-    }
-    try {
-      const res = await fetch(url, options);
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.toLowerCase().includes('application/json')) {
-        localModeRef.current = true;
-        return fallbackHandler();
-      }
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error || 'Request failed.');
-      }
-      return json;
-    } catch (err) {
-      if (err instanceof TypeError) {
-        localModeRef.current = true;
-        return fallbackHandler();
-      }
-      throw err;
-    }
-  }, []);
-
-  const activeUser = useMemo(
-    () => users.find((u) => u.id === activeUserId) || null,
-    [users, activeUserId],
-  );
-
-  const activeDoc = useMemo(
-    () => documents.find((d) => d.id === activeDocId) || null,
-    [documents, activeDocId],
-  );
-
-  const activePermission = useMemo(() => {
-    if (!activeDoc || !activeUserId) return null;
-    return getUserRoleForDoc(activeDoc, activeUserId);
-  }, [activeDoc, activeUserId]);
-
-  const canEditActiveDoc = activePermission === 'owner' || activePermission === 'editor';
-  const isOwnerOfActiveDoc = activePermission === 'owner';
-
-  const loadWorkspace = useCallback(
-    async (preferredUserId) => {
-      setLoading(true);
-      setErrorBanner(null);
-      try {
-        const usersJson = await apiRequest('/api/users', undefined, () => {
-          const store = readLocalStore();
-          return { users: store.users };
-        });
-        const availableUsers = usersJson.users || [];
-        setUsers(availableUsers);
-
-        const resolvedUserId =
-          availableUsers.find((u) => u.id === (preferredUserId || activeUserId))?.id ||
-          availableUsers[0]?.id ||
-          '';
-
-        if (resolvedUserId) {
-          setActiveUserId(resolvedUserId);
-          localStorage.setItem(ACTIVE_USER_STORAGE_KEY, resolvedUserId);
-
-          const docsJson = await apiRequest(
-            `/api/documents?userId=${encodeURIComponent(resolvedUserId)}`,
-            undefined,
-            () => {
-              const store = readLocalStore();
-              const visibleDocs = store.documents
-                .filter(
-                  (doc) =>
-                    doc.ownerId === resolvedUserId ||
-                    doc.shares.some((s) => s.userId === resolvedUserId),
-                )
-                .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-              return { documents: visibleDocs };
-            },
-          );
-          setDocuments(docsJson.documents);
-
-          setActiveDocId((prevId) => {
-            const savedId = prevId || localStorage.getItem(ACTIVE_DOC_STORAGE_KEY);
-            if (savedId && docsJson.documents.some((d) => d.id === savedId)) {
-              return savedId;
-            }
-            return docsJson.documents[0]?.id || null;
-          });
-        }
-      } catch (err) {
-        setErrorBanner(err instanceof Error ? err.message : 'Failed to load workspace.');
-      } finally {
-        setLoading(false);
-      }
-    },
-    [activeUserId, apiRequest],
-  );
 
   useEffect(() => {
-    void loadWorkspace();
-    // Initial mount load
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  const syncUserProfile = useCallback(async (supaUser) => {
+    if (!supabase || !supaUser) return;
+    const displayName = getUserDisplayName(supaUser);
+    const email = (supaUser.email || '').toLowerCase().slice(0, 254);
+    const { error } = await supabase.from('profiles').upsert(
+      {
+        id: supaUser.id,
+        email,
+        display_name: displayName,
+      },
+      { onConflict: 'id' },
+    );
+    if (error) {
+      console.error('Supabase profile sync warning:', error.message);
+    }
   }, []);
 
-  // Sync activeDocId to localStorage
+  // Supabase Auth Session + Listener
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!mounted) return;
+        if (error) {
+          setAuthError(error.message);
+        }
+        const sessionUser = data?.session?.user ?? null;
+        setUser(sessionUser);
+        setAuthReady(true);
+        if (sessionUser) {
+          void syncUserProfile(sessionUser);
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setAuthError(err instanceof Error ? err.message : 'Unable to restore session.');
+        setAuthReady(true);
+      });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setDocuments([]);
+        loadedDocIdRef.current = null;
+        return;
+      }
+      void syncUserProfile(nextUser);
+    });
+
+    return () => {
+      mounted = false;
+      authListener?.subscription?.unsubscribe();
+    };
+  }, [syncUserProfile]);
+
+  const fetchDocuments = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!supabase || !user) return;
+      if (!silent) {
+        setLoadingDocs(true);
+      }
+      try {
+        const { data, error } = await supabase
+          .from('documents')
+          .select('*')
+          .order('updated_at', { ascending: false })
+          .limit(100);
+
+        if (error) {
+          throw error;
+        }
+        setDocuments(Array.isArray(data) ? data : []);
+      } catch (err) {
+        setErrorBanner(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load documents. Verify your Supabase tables and RLS policies.',
+        );
+      } finally {
+        if (!silent) {
+          setLoadingDocs(false);
+        }
+      }
+    },
+    [user],
+  );
+
+  // Fetch documents and subscribe to Supabase Realtime changes
+  useEffect(() => {
+    if (!supabase || !authReady || !user) return;
+    void fetchDocuments();
+
+    const channel = supabase
+      .channel(`folio-docs-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'documents' },
+        () => {
+          void fetchDocuments({ silent: true });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [authReady, user, fetchDocuments]);
+
+  // Keep activeDocId pointing to a valid document
+  useEffect(() => {
+    if (!user) return;
+    if (documents.length === 0) {
+      setActiveDocId(null);
+      return;
+    }
+    setActiveDocId((prevId) => {
+      if (prevId && documents.some((d) => d.id === prevId)) return prevId;
+      const stored = localStorage.getItem(ACTIVE_DOC_STORAGE_KEY);
+      if (stored && documents.some((d) => d.id === stored)) return stored;
+      return documents[0].id;
+    });
+  }, [documents, user]);
+
   useEffect(() => {
     if (activeDocId) {
       localStorage.setItem(ACTIVE_DOC_STORAGE_KEY, activeDocId);
@@ -506,124 +674,139 @@ export default function App() {
     }
   }, [activeDocId]);
 
-  // Populate editor DOM only when switching documents or receiving an external import/reload
+  const activeDoc = useMemo(
+    () => documents.find((d) => d.id === activeDocId) || null,
+    [documents, activeDocId],
+  );
+
+  const activePermission = useMemo(() => {
+    return getUserRoleForDoc(activeDoc, user);
+  }, [activeDoc, user]);
+
+  const canEditActiveDoc = activePermission === 'owner' || activePermission === 'editor';
+  const isOwnerOfActiveDoc = activePermission === 'owner';
+
+  // TipTap Editor Instance
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+      }),
+      Placeholder.configure({
+        placeholder:
+          'Start writing your document, or format headings and lists using the toolbar above...',
+      }),
+    ],
+    content: '<p></p>',
+    editable: canEditActiveDoc,
+    editorProps: {
+      attributes: {
+        class: 'doc-editor font-prose focus:outline-none text-slate-800 min-h-[420px]',
+        'aria-label': 'Document body',
+      },
+    },
+    onUpdate: ({ editor: ed }) => {
+      const html = ed.getHTML();
+      lastAppliedContentRef.current = html;
+      setDraftContent(html);
+      setIsDirty(true);
+      setSaveState('idle');
+      setToolbarTick((t) => t + 1);
+    },
+    onSelectionUpdate: () => {
+      setToolbarTick((t) => t + 1);
+    },
+    onTransaction: () => {
+      setToolbarTick((t) => t + 1);
+    },
+  });
+
+  // Update TipTap editable permission dynamically
   useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(canEditActiveDoc);
+  }, [editor, canEditActiveDoc]);
+
+  // Sync TipTap content when switching documents or receiving remote updates while clean
+  useEffect(() => {
+    if (!editor) return;
     if (!activeDoc) {
       loadedDocIdRef.current = null;
-      loadedDocVersionRef.current = '';
+      lastAppliedContentRef.current = '<p></p>';
       setDraftTitle('');
-      setDraftContent('');
+      setDraftContent('<p></p>');
       setIsDirty(false);
-      setEditorStats({ words: 0, chars: 0 });
-      if (editorRef.current) {
-        editorRef.current.innerHTML = '';
-      }
+      editor.commands.setContent('<p></p>', { emitUpdate: false });
       return;
     }
 
-    const versionKey = `${activeDoc.id}:${activeDoc.sourceFileName || ''}:${activeDoc.updatedAt}`;
-    const isNewDocSelection = loadedDocIdRef.current !== activeDoc.id;
+    const isSwitching = loadedDocIdRef.current !== activeDoc.id;
+    const remoteChanged =
+      !isDirtyRef.current &&
+      (activeDoc.content || '<p></p>') !== lastAppliedContentRef.current;
 
-    if (isNewDocSelection) {
+    if (isSwitching || remoteChanged) {
       loadedDocIdRef.current = activeDoc.id;
-      loadedDocVersionRef.current = versionKey;
-      setDraftTitle(activeDoc.title);
-      setDraftContent(activeDoc.content);
-      setIsDirty(false);
-      setSaveState('idle');
-      setConfirmDeleteId(null);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = activeDoc.content || '<p></p>';
+      const nextContent = activeDoc.content || '<p></p>';
+      lastAppliedContentRef.current = nextContent;
+      setDraftTitle(activeDoc.title || '');
+      setDraftContent(nextContent);
+      if (isSwitching) {
+        setIsDirty(false);
+        setSaveState('idle');
+        setConfirmDeleteId(null);
       }
-      const stats = getPlainTextStats(activeDoc.content);
-      setEditorStats({ words: stats.words, chars: stats.chars });
+      editor.commands.setContent(nextContent, { emitUpdate: false });
     }
-  }, [activeDoc]);
+  }, [activeDoc, editor]);
 
-  const syncFormatState = useCallback(() => {
-    if (!editorRef.current) return;
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return;
-    const anchor = selection.anchorNode;
-    if (!anchor || !editorRef.current.contains(anchor)) return;
-
-    const rawBlock = String(document.queryCommandValue('formatBlock') || 'p')
-      .toLowerCase()
-      .replace(/[<>]/g, '');
-    const block =
-      rawBlock === 'h1' || rawBlock === 'h2' || rawBlock === 'h3' || rawBlock === 'blockquote'
-        ? rawBlock
-        : 'p';
-
-    setFormatState({
-      bold: document.queryCommandState('bold'),
-      italic: document.queryCommandState('italic'),
-      underline: document.queryCommandState('underline'),
-      unorderedList: document.queryCommandState('insertUnorderedList'),
-      orderedList: document.queryCommandState('insertOrderedList'),
-      block,
-    });
-  }, []);
-
-  useEffect(() => {
-    const handleSelectionChange = () => syncFormatState();
-    document.addEventListener('selectionchange', handleSelectionChange);
-    return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, [syncFormatState]);
+  const editorStats = useMemo(() => {
+    const stats = getPlainTextStats(draftContent);
+    return { words: stats.words, chars: stats.chars };
+  }, [draftContent]);
 
   const persistDocument = useCallback(
     async (docId, titleToSave, contentToSave) => {
-      if (!activeUserId) return;
+      if (!supabase || !user) return;
       setSaveState('saving');
       setErrorBanner(null);
       try {
-        const json = await apiRequest(
-          `/api/documents/${encodeURIComponent(docId)}`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userId: activeUserId,
-              title: titleToSave,
-              content: contentToSave,
-            }),
-          },
-          () => {
-            const store = readLocalStore();
-            const doc = store.documents.find((d) => d.id === docId);
-            if (!doc) throw new Error('Document not found.');
-            const role = getUserRoleForDoc(doc, activeUserId);
-            if (role !== 'owner' && role !== 'editor') {
-              throw new Error('You do not have edit permission for this document.');
-            }
-            doc.title = String(titleToSave || '').trim() || 'Untitled Document';
-            doc.content = sanitizeClientHtml(contentToSave);
-            doc.updatedAt = new Date().toISOString();
-            writeLocalStore(store);
-            return { document: doc };
-          },
-        );
-        if (!json.document) {
-          throw new Error('Failed to save document.');
-        }
+        const cleanTitle = normalizeTitle(titleToSave);
+        const cleanContent = normalizeContent(contentToSave);
+        const { data, error } = await supabase
+          .from('documents')
+          .update({
+            title: cleanTitle,
+            content: cleanContent,
+          })
+          .eq('id', docId)
+          .select()
+          .single();
 
-        const updated = json.document;
-        setDocuments((prev) =>
-          prev
-            .map((d) => (d.id === updated.id ? updated : d))
-            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
-        );
+        if (error) {
+          throw error;
+        }
+        if (data) {
+          setDocuments((prev) =>
+            prev
+              .map((item) => (item.id === docId ? data : item))
+              .sort(
+                (a, b) =>
+                  getMillisFromTimestamp(b.updated_at) - getMillisFromTimestamp(a.updated_at),
+              ),
+          );
+        }
         setIsDirty(false);
         setSaveState('saved');
-      } catch (err) {
+      } catch (error) {
         setSaveState('error');
-        setErrorBanner(err instanceof Error ? err.message : 'Unable to save document.');
+        setErrorBanner(error instanceof Error ? error.message : 'Unable to save document.');
       }
     },
-    [activeUserId, apiRequest],
+    [user],
   );
 
-  // Debounced autosave while editing
+  // Debounced autosave (>= 1.2s)
   useEffect(() => {
     if (!isDirty || !activeDoc || !canEditActiveDoc) return;
     if (autosaveTimerRef.current) {
@@ -649,9 +832,9 @@ export default function App() {
     if (autosaveTimerRef.current) {
       window.clearTimeout(autosaveTimerRef.current);
     }
-    const currentHtml = editorRef.current ? editorRef.current.innerHTML : draftContent;
-    await persistDocument(activeDoc.id, draftTitle, currentHtml);
-  }, [activeDoc, canEditActiveDoc, draftContent, draftTitle, persistDocument]);
+    const html = editor ? editor.getHTML() : draftContent;
+    await persistDocument(activeDoc.id, draftTitle, html);
+  }, [activeDoc, canEditActiveDoc, draftContent, draftTitle, editor, persistDocument]);
 
   // Keyboard shortcut Cmd/Ctrl + S
   useEffect(() => {
@@ -665,47 +848,70 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleManualSave]);
 
-  const handleSwitchUser = async (nextUserId) => {
-    setUserMenuOpen(false);
-    if (nextUserId === activeUserId) return;
+  const handleEmailAuthSubmit = async (e) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthNotice(null);
 
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+          options: {
+            data: {
+              full_name: authName.trim() || authEmail.trim().split('@')[0],
+            },
+          },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          setAuthNotice(
+            'Account created. Please check your inbox to confirm your email address, then sign in.',
+          );
+          setAuthMode('signin');
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (!supabase) return;
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) throw error;
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
     if (isDirty && activeDoc && canEditActiveDoc) {
       await persistDocument(activeDoc.id, draftTitle, draftContent);
     }
-
-    setActiveUserId(nextUserId);
-    localStorage.setItem(ACTIVE_USER_STORAGE_KEY, nextUserId);
-    setLoading(true);
-    setErrorBanner(null);
-
-    try {
-      const json = await apiRequest(
-        `/api/documents?userId=${encodeURIComponent(nextUserId)}`,
-        undefined,
-        () => {
-          const store = readLocalStore();
-          const visibleDocs = store.documents
-            .filter(
-              (doc) =>
-                doc.ownerId === nextUserId || doc.shares.some((s) => s.userId === nextUserId),
-            )
-            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-          return { documents: visibleDocs };
-        },
-      );
-      setDocuments(json.documents);
-      loadedDocIdRef.current = null;
-      setActiveDocId((prevId) => {
-        if (prevId && json.documents.some((d) => d.id === prevId)) {
-          return prevId;
-        }
-        return json.documents[0]?.id || null;
-      });
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to switch account.');
-    } finally {
-      setLoading(false);
-    }
+    await supabase.auth.signOut();
   };
 
   const handleSelectDocument = async (docId) => {
@@ -720,129 +926,109 @@ export default function App() {
     setMobileSidebarOpen(false);
   };
 
-  const handleCreateDocument = async () => {
-    if (!activeUserId) return;
+  const createDocumentInSupabase = async ({ title, content, sourceFileName }) => {
+    if (!supabase || !user) return null;
+    const ownerName = getUserDisplayName(user);
+    const ownerEmail = (user.email || '').toLowerCase().slice(0, 254);
+
+    const { data, error } = await supabase
+      .from('documents')
+      .insert({
+        title: normalizeTitle(title),
+        content: normalizeContent(content),
+        owner_id: user.id,
+        owner_name: ownerName,
+        owner_email: ownerEmail,
+        shared_emails: [],
+        editor_emails: [],
+        source_file_name: String(sourceFileName || '').slice(0, MAX_SOURCE_FILENAME_LENGTH),
+      })
+      .select()
+      .single();
+
+    if (error) {
+      throw error;
+    }
+    if (data) {
+      setDocuments((prev) => [data, ...prev.filter((item) => item.id !== data.id)]);
+    }
+    return data?.id || null;
+  };
+
+  const handleCreateDocument = async (sample = false) => {
+    if (!user) return;
     if (isDirty && activeDoc && canEditActiveDoc) {
       await persistDocument(activeDoc.id, draftTitle, draftContent);
     }
     setErrorBanner(null);
 
-    try {
-      const json = await apiRequest(
-        '/api/documents',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: activeUserId,
-            title: 'Untitled Document',
-            content: '<p></p>',
-          }),
-        },
-        () => {
-          const store = readLocalStore();
-          const owner = store.users.find((u) => u.id === activeUserId);
-          if (!owner) throw new Error('Valid user account is required.');
-          const now = new Date().toISOString();
-          const doc = {
-            id: `doc-${Math.random().toString(36).slice(2, 10)}`,
-            title: 'Untitled Document',
-            content: '<p></p>',
-            ownerId: owner.id,
-            ownerName: owner.name,
-            ownerEmail: owner.email,
-            shares: [],
-            sourceFileName: null,
-            createdAt: now,
-            updatedAt: now,
-          };
-          store.documents.unshift(doc);
-          writeLocalStore(store);
-          return { document: doc };
-        },
-      );
-      if (!json.document) {
-        throw new Error('Unable to create document.');
-      }
-      const created = json.document;
-      setDocuments((prev) => [created, ...prev]);
-      loadedDocIdRef.current = null;
-      setActiveDocId(created.id);
-      setFilter('all');
-      setMobileSidebarOpen(false);
+    const sampleContent =
+      '<h1>Project Architecture & Release Notes</h1>' +
+      '<p>Use this workspace to draft structured notes with <strong>TipTap</strong> rich-text formatting and <u>Supabase</u> PostgreSQL persistence.</p>' +
+      '<h2>Key Capabilities</h2>' +
+      '<ul><li><strong>Rich Formatting:</strong> Headings, bold, italic, underline, quotes, and lists.</li><li><strong>File Import:</strong> Convert <em>.txt</em>, <em>.md</em>, or <em>.html</em> files into editable documents.</li><li><strong>Sharing:</strong> Grant Viewer or Editor access to teammates by email.</li></ul>';
 
-      window.setTimeout(() => {
-        editorRef.current?.focus();
-      }, 40);
+    try {
+      const newId = await createDocumentInSupabase({
+        title: sample ? 'Project Architecture & Release Notes' : 'Untitled Document',
+        content: sample ? sampleContent : '<p></p>',
+        sourceFileName: '',
+      });
+      if (newId) {
+        loadedDocIdRef.current = null;
+        setActiveDocId(newId);
+        setFilter('all');
+        setMobileSidebarOpen(false);
+        window.setTimeout(() => {
+          editor?.commands.focus('end');
+        }, 60);
+      }
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to create document.');
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to create document.');
     }
   };
 
   const handleDeleteDocument = async (docId) => {
-    if (!activeUserId) return;
+    if (!supabase || !user) return;
     setErrorBanner(null);
     try {
-      await apiRequest(
-        `/api/documents/${encodeURIComponent(docId)}?userId=${encodeURIComponent(activeUserId)}`,
-        { method: 'DELETE' },
-        () => {
-          const store = readLocalStore();
-          const idx = store.documents.findIndex((d) => d.id === docId);
-          if (idx === -1) throw new Error('Document not found.');
-          if (store.documents[idx].ownerId !== activeUserId) {
-            throw new Error('Only the document owner can delete this document.');
-          }
-          store.documents.splice(idx, 1);
-          writeLocalStore(store);
-          return { deletedId: docId };
-        },
-      );
-
-      setDocuments((prev) => {
-        const remaining = prev.filter((d) => d.id !== docId);
-        if (activeDocId === docId) {
-          loadedDocIdRef.current = null;
-          setActiveDocId(remaining[0]?.id || null);
-        }
-        return remaining;
-      });
+      const { error } = await supabase.from('documents').delete().eq('id', docId);
+      if (error) throw error;
+      setDocuments((prev) => prev.filter((d) => d.id !== docId));
+      if (activeDocId === docId) {
+        loadedDocIdRef.current = null;
+        setActiveDocId(null);
+      }
       setConfirmDeleteId(null);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Unable to delete document.');
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Unable to delete document.');
     }
-  };
-
-  const handleEditorInput = () => {
-    if (!editorRef.current || !canEditActiveDoc) return;
-    const html = editorRef.current.innerHTML;
-    setDraftContent(html);
-    setIsDirty(true);
-    setSaveState('idle');
-    const stats = getPlainTextStats(html);
-    setEditorStats({ words: stats.words, chars: stats.chars });
-    syncFormatState();
   };
 
   const handleTitleChange = (nextTitle) => {
     if (!canEditActiveDoc) return;
-    setDraftTitle(nextTitle);
+    setDraftTitle(nextTitle.slice(0, MAX_TITLE_LENGTH));
     setIsDirty(true);
     setSaveState('idle');
   };
 
-  const execCommand = (command, value) => {
-    if (!editorRef.current || !canEditActiveDoc) return;
-    editorRef.current.focus();
-    document.execCommand(command, false, value);
-    handleEditorInput();
-  };
+  const currentBlockValue = useMemo(() => {
+    if (!editor) return 'p';
+    if (editor.isActive('heading', { level: 1 })) return 'h1';
+    if (editor.isActive('heading', { level: 2 })) return 'h2';
+    if (editor.isActive('heading', { level: 3 })) return 'h3';
+    if (editor.isActive('blockquote')) return 'blockquote';
+    return 'p';
+  }, [editor, draftContent]);
 
   const handleBlockChange = (block) => {
-    if (!editorRef.current || !canEditActiveDoc) return;
-    editorRef.current.focus();
-    document.execCommand('formatBlock', false, block);
-    handleEditorInput();
+    if (!editor || !canEditActiveDoc) return;
+    const chain = editor.chain().focus();
+    if (block === 'h1') chain.toggleHeading({ level: 1 }).run();
+    else if (block === 'h2') chain.toggleHeading({ level: 2 }).run();
+    else if (block === 'h3') chain.toggleHeading({ level: 3 }).run();
+    else if (block === 'blockquote') chain.toggleBlockquote().run();
+    else chain.setParagraph().run();
   };
 
   // File upload validation & submission
@@ -870,104 +1056,56 @@ export default function App() {
 
   const handleImportSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedFile || !activeUserId) return;
+    if (!supabase || !selectedFile || !user) return;
 
     setUploading(true);
     setUploadError(null);
     try {
       const rawContent = await selectedFile.text();
+      const convertedHtml = normalizeContent(convertFileToHtml(selectedFile.name, rawContent));
       const effectiveMode =
         uploadMode !== 'create' && activeDoc && canEditActiveDoc ? uploadMode : 'create';
+      const sourceFileName = selectedFile.name.slice(0, MAX_SOURCE_FILENAME_LENGTH);
 
-      const json = await apiRequest(
-        '/api/documents/import',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: activeUserId,
-            fileName: selectedFile.name,
-            rawContent,
-            targetDocumentId: effectiveMode !== 'create' ? activeDoc?.id : undefined,
-            mode: effectiveMode,
-          }),
-        },
-        () => {
-          const store = readLocalStore();
-          const user = store.users.find((u) => u.id === activeUserId);
-          if (!user) throw new Error('Valid user account is required.');
-          const ext = getFileExtension(selectedFile.name);
-          if (!SUPPORTED_EXTENSIONS.includes(ext)) {
-            throw new Error(
-              `Unsupported file type "${ext || 'unknown'}". Supported formats: .txt, .md, .html.`,
-            );
-          }
-          const convertedHtml = convertClientFileToHtml(selectedFile.name, rawContent);
-          const now = new Date().toISOString();
-
-          if (effectiveMode === 'append' || effectiveMode === 'replace') {
-            const targetDoc = store.documents.find((d) => d.id === activeDoc?.id);
-            if (!targetDoc) throw new Error('Target document not found.');
-            const role = getUserRoleForDoc(targetDoc, user.id);
-            if (role !== 'owner' && role !== 'editor') {
-              throw new Error('You do not have permission to edit this document.');
-            }
-            targetDoc.content =
-              effectiveMode === 'replace'
-                ? convertedHtml
-                : `${targetDoc.content || ''}${convertedHtml}`;
-            targetDoc.sourceFileName = selectedFile.name;
-            targetDoc.updatedAt = now;
-            writeLocalStore(store);
-            return { document: targetDoc };
-          }
-
-          const dotIndex = selectedFile.name.lastIndexOf('.');
-          const rawBase = dotIndex >= 0 ? selectedFile.name.slice(0, dotIndex) : selectedFile.name;
-          const baseTitle = rawBase.replace(/[-_]+/g, ' ').trim();
-          const newDoc = {
-            id: `doc-${Math.random().toString(36).slice(2, 10)}`,
-            title: baseTitle || 'Imported Document',
-            content: convertedHtml,
-            ownerId: user.id,
-            ownerName: user.name,
-            ownerEmail: user.email,
-            shares: [],
-            sourceFileName: selectedFile.name,
-            createdAt: now,
-            updatedAt: now,
-          };
-          store.documents.unshift(newDoc);
-          writeLocalStore(store);
-          return { document: newDoc };
-        },
-      );
-      if (!json.document) {
-        throw new Error('Failed to import file.');
-      }
-
-      const importedDoc = json.document;
-      setDocuments((prev) => {
-        const exists = prev.some((d) => d.id === importedDoc.id);
-        const updated = exists
-          ? prev.map((d) => (d.id === importedDoc.id ? importedDoc : d))
-          : [importedDoc, ...prev];
-        return updated.sort(
-          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      if (effectiveMode === 'append' || effectiveMode === 'replace') {
+        const nextContent = normalizeContent(
+          effectiveMode === 'replace'
+            ? convertedHtml
+            : `${editor ? editor.getHTML() : draftContent}${convertedHtml}`,
         );
-      });
+        const { data, error } = await supabase
+          .from('documents')
+          .update({
+            content: nextContent,
+            source_file_name: sourceFileName,
+          })
+          .eq('id', activeDoc.id)
+          .select()
+          .single();
 
-      loadedDocIdRef.current = null;
-      setActiveDocId(importedDoc.id);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = importedDoc.content;
+        if (error) throw error;
+        if (data) {
+          setDocuments((prev) => prev.map((d) => (d.id === activeDoc.id ? data : d)));
+        }
+        lastAppliedContentRef.current = nextContent;
+        setDraftContent(nextContent);
+        setIsDirty(false);
+        setSaveState('saved');
+        editor?.commands.setContent(nextContent, { emitUpdate: false });
+      } else {
+        const dotIndex = selectedFile.name.lastIndexOf('.');
+        const rawBase = dotIndex >= 0 ? selectedFile.name.slice(0, dotIndex) : selectedFile.name;
+        const baseTitle = rawBase.replace(/[-_]+/g, ' ').trim();
+        const newId = await createDocumentInSupabase({
+          title: baseTitle || 'Imported Document',
+          content: convertedHtml,
+          sourceFileName,
+        });
+        if (newId) {
+          loadedDocIdRef.current = null;
+          setActiveDocId(newId);
+        }
       }
-      setDraftTitle(importedDoc.title);
-      setDraftContent(importedDoc.content);
-      setIsDirty(false);
-      setSaveState('saved');
-      const stats = getPlainTextStats(importedDoc.content);
-      setEditorStats({ words: stats.words, chars: stats.chars });
 
       setUploadOpen(false);
       setSelectedFile(null);
@@ -980,63 +1118,71 @@ export default function App() {
     }
   };
 
-  // Sharing handlers
+  // Sharing handlers (Postgres arrays with RLS)
+  const activeCollaborators = useMemo(() => {
+    if (!activeDoc) return [];
+    const shared = Array.isArray(activeDoc.shared_emails) ? activeDoc.shared_emails : [];
+    const editors = new Set(Array.isArray(activeDoc.editor_emails) ? activeDoc.editor_emails : []);
+    return shared.map((email) => ({
+      email,
+      role: editors.has(email) ? 'editor' : 'viewer',
+    }));
+  }, [activeDoc]);
+
+  const updateSharingLists = async (nextSharedEmails, nextEditorEmails) => {
+    if (!supabase || !activeDoc || !user) return;
+    const { data, error } = await supabase
+      .from('documents')
+      .update({
+        shared_emails: nextSharedEmails.slice(0, MAX_COLLABORATORS),
+        editor_emails: nextEditorEmails.slice(0, MAX_COLLABORATORS),
+      })
+      .eq('id', activeDoc.id)
+      .select()
+      .single();
+
+    if (error) throw error;
+    if (data) {
+      setDocuments((prev) => prev.map((d) => (d.id === activeDoc.id ? data : d)));
+    }
+  };
+
   const handleGrantShare = async (e) => {
     e.preventDefault();
-    if (!activeDoc || !activeUserId || !shareEmail.trim()) return;
+    if (!activeDoc || !user || !shareEmail.trim()) return;
+    const normalizedEmail = shareEmail.trim().toLowerCase();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setShareError('Please enter a valid email address.');
+      return;
+    }
+    if (user.email && normalizedEmail === user.email.toLowerCase()) {
+      setShareError('You already own this document.');
+      return;
+    }
+
+    const currentShared = Array.isArray(activeDoc.shared_emails) ? activeDoc.shared_emails : [];
+    const currentEditors = Array.isArray(activeDoc.editor_emails) ? activeDoc.editor_emails : [];
+
+    if (!currentShared.includes(normalizedEmail) && currentShared.length >= MAX_COLLABORATORS) {
+      setShareError(`You can share a document with up to ${MAX_COLLABORATORS} collaborators.`);
+      return;
+    }
+
     setShareBusy(true);
     setShareError(null);
     try {
-      const json = await apiRequest(
-        `/api/documents/${encodeURIComponent(activeDoc.id)}/shares`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ownerId: activeUserId,
-            targetEmail: shareEmail.trim(),
-            role: shareRole,
-          }),
-        },
-        () => {
-          const store = readLocalStore();
-          const doc = store.documents.find((d) => d.id === activeDoc.id);
-          if (!doc) throw new Error('Document not found.');
-          if (doc.ownerId !== activeUserId) {
-            throw new Error('Only the document owner can manage sharing.');
-          }
-          const normalized = shareEmail.trim().toLowerCase();
-          const targetUser = store.users.find((u) => u.email.toLowerCase() === normalized);
-          if (!targetUser) {
-            throw new Error('No workspace user found with that email address.');
-          }
-          if (targetUser.id === doc.ownerId) {
-            throw new Error('The document owner already has full access.');
-          }
-          const normalizedRole = shareRole === 'editor' ? 'editor' : 'viewer';
-          const existing = doc.shares.find((s) => s.userId === targetUser.id);
-          if (existing) {
-            existing.role = normalizedRole;
-            existing.sharedAt = new Date().toISOString();
-          } else {
-            doc.shares.push({
-              userId: targetUser.id,
-              name: targetUser.name,
-              email: targetUser.email,
-              role: normalizedRole,
-              sharedAt: new Date().toISOString(),
-            });
-          }
-          doc.updatedAt = new Date().toISOString();
-          writeLocalStore(store);
-          return { document: doc };
-        },
-      );
-      if (!json.document) {
-        throw new Error('Unable to share document.');
-      }
-      const updated = json.document;
-      setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      const nextShared = currentShared.includes(normalizedEmail)
+        ? currentShared
+        : [...currentShared, normalizedEmail];
+      const nextEditors =
+        shareRole === 'editor'
+          ? currentEditors.includes(normalizedEmail)
+            ? currentEditors
+            : [...currentEditors, normalizedEmail]
+          : currentEditors.filter((em) => em !== normalizedEmail);
+
+      await updateSharingLists(nextShared, nextEditors);
       setShareEmail('');
     } catch (err) {
       setShareError(err instanceof Error ? err.message : 'Failed to update sharing.');
@@ -1046,47 +1192,20 @@ export default function App() {
   };
 
   const handleUpdateShareRole = async (targetEmail, nextRole) => {
-    if (!activeDoc || !activeUserId) return;
+    if (!activeDoc || !user) return;
     setShareBusy(true);
     setShareError(null);
     try {
-      const json = await apiRequest(
-        `/api/documents/${encodeURIComponent(activeDoc.id)}/shares`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ownerId: activeUserId,
-            targetEmail,
-            role: nextRole,
-          }),
-        },
-        () => {
-          const store = readLocalStore();
-          const doc = store.documents.find((d) => d.id === activeDoc.id);
-          if (!doc) throw new Error('Document not found.');
-          if (doc.ownerId !== activeUserId) {
-            throw new Error('Only the document owner can manage sharing.');
-          }
-          const targetUser = store.users.find(
-            (u) => u.email.toLowerCase() === targetEmail.toLowerCase(),
-          );
-          if (!targetUser) throw new Error('User not found.');
-          const existing = doc.shares.find((s) => s.userId === targetUser.id);
-          if (existing) {
-            existing.role = nextRole === 'editor' ? 'editor' : 'viewer';
-            existing.sharedAt = new Date().toISOString();
-          }
-          doc.updatedAt = new Date().toISOString();
-          writeLocalStore(store);
-          return { document: doc };
-        },
-      );
-      if (!json.document) {
-        throw new Error('Unable to update role.');
-      }
-      const updated = json.document;
-      setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      const currentShared = Array.isArray(activeDoc.shared_emails) ? activeDoc.shared_emails : [];
+      const currentEditors = Array.isArray(activeDoc.editor_emails) ? activeDoc.editor_emails : [];
+      const nextEditors =
+        nextRole === 'editor'
+          ? currentEditors.includes(targetEmail)
+            ? currentEditors
+            : [...currentEditors, targetEmail]
+          : currentEditors.filter((em) => em !== targetEmail);
+
+      await updateSharingLists(currentShared, nextEditors);
     } catch (err) {
       setShareError(err instanceof Error ? err.message : 'Failed to update permission.');
     } finally {
@@ -1094,32 +1213,16 @@ export default function App() {
     }
   };
 
-  const handleRevokeShare = async (targetUserId) => {
-    if (!activeDoc || !activeUserId) return;
+  const handleRevokeShare = async (targetEmail) => {
+    if (!activeDoc || !user) return;
     setShareBusy(true);
     setShareError(null);
     try {
-      const json = await apiRequest(
-        `/api/documents/${encodeURIComponent(activeDoc.id)}/shares/${encodeURIComponent(targetUserId)}?ownerId=${encodeURIComponent(activeUserId)}`,
-        { method: 'DELETE' },
-        () => {
-          const store = readLocalStore();
-          const doc = store.documents.find((d) => d.id === activeDoc.id);
-          if (!doc) throw new Error('Document not found.');
-          if (doc.ownerId !== activeUserId) {
-            throw new Error('Only the document owner can revoke access.');
-          }
-          doc.shares = doc.shares.filter((s) => s.userId !== targetUserId);
-          doc.updatedAt = new Date().toISOString();
-          writeLocalStore(store);
-          return { document: doc };
-        },
-      );
-      if (!json.document) {
-        throw new Error('Unable to revoke access.');
-      }
-      const updated = json.document;
-      setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      const currentShared = Array.isArray(activeDoc.shared_emails) ? activeDoc.shared_emails : [];
+      const currentEditors = Array.isArray(activeDoc.editor_emails) ? activeDoc.editor_emails : [];
+      const nextShared = currentShared.filter((em) => em !== targetEmail);
+      const nextEditors = currentEditors.filter((em) => em !== targetEmail);
+      await updateSharingLists(nextShared, nextEditors);
     } catch (err) {
       setShareError(err instanceof Error ? err.message : 'Failed to revoke access.');
     } finally {
@@ -1128,35 +1231,201 @@ export default function App() {
   };
 
   const filteredDocuments = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return documents.filter((doc) => {
-      const isOwned = doc.ownerId === activeUserId;
+    const q = searchQuery.trim().toLowerCase();
+    return documents.filter((d) => {
+      const isOwned = user && d.owner_id === user.id;
       if (filter === 'owned' && !isOwned) return false;
       if (filter === 'shared' && isOwned) return false;
-      if (!query) return true;
-      const stats = getPlainTextStats(doc.content);
+      if (!q) return true;
+      const stats = getPlainTextStats(d.content);
       return (
-        doc.title.toLowerCase().includes(query) ||
-        doc.ownerName.toLowerCase().includes(query) ||
-        stats.preview.toLowerCase().includes(query)
+        (d.title || '').toLowerCase().includes(q) ||
+        (d.owner_name || '').toLowerCase().includes(q) ||
+        stats.preview.toLowerCase().includes(q)
       );
     });
-  }, [documents, activeUserId, filter, searchQuery]);
+  }, [documents, user, filter, searchQuery]);
 
   const counts = useMemo(() => {
-    const owned = documents.filter((d) => d.ownerId === activeUserId).length;
+    const owned = user ? documents.filter((d) => d.owner_id === user.id).length : 0;
     const shared = documents.length - owned;
     return { all: documents.length, owned, shared };
-  }, [documents, activeUserId]);
+  }, [documents, user]);
 
-  const shareableUsers = useMemo(() => {
-    if (!activeDoc) return [];
-    return users.filter(
-      (u) =>
-        u.id !== activeDoc.ownerId &&
-        !activeDoc.shares.some((s) => s.userId === u.id),
+  if (!isSupabaseConfigured) {
+    return <SupabaseSetupNotice />;
+  }
+
+  // Auth loading state
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-64 space-y-3 animate-pulse">
+          <div className="h-5 w-24 bg-slate-200 rounded mx-auto" />
+          <div className="h-3 w-48 bg-slate-200 rounded mx-auto" />
+        </div>
+      </div>
     );
-  }, [users, activeDoc]);
+  }
+
+  // Unauthenticated sign-in gate
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+        <header className="h-14 px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-8">
+          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Folio
+          </span>
+          <span className="text-xs text-slate-500 hidden sm:inline">
+            Collaborative Rich-Text Workspace
+          </span>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8 space-y-6">
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                {authMode === 'signup' ? 'Create your Folio account' : 'Sign in to your workspace'}
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Draft structured documents with TipTap, import Markdown or text files, and share
+                live documents with Viewer or Editor permissions.
+              </p>
+            </div>
+
+            {authNotice && (
+              <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
+                {authNotice}
+              </div>
+            )}
+
+            {authError && (
+              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+                {authError}
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleEmailAuthSubmit(e)} className="space-y-3.5">
+              {authMode === 'signup' && (
+                <div className="space-y-1">
+                  <label htmlFor="auth-name" className="block text-xs font-medium text-slate-700">
+                    Full name
+                  </label>
+                  <input
+                    id="auth-name"
+                    type="text"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="Rita Kharel"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700">
+                  Email address
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
+                  Password
+                </label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                  minLength={6}
+                  required
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={signingIn}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                <span>
+                  {signingIn
+                    ? 'Please wait...'
+                    : authMode === 'signup'
+                    ? 'Create account'
+                    : 'Sign in'}
+                </span>
+              </button>
+            </form>
+
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="shrink mx-3 text-xs text-slate-400">or</span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              disabled={signingIn}
+              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-60 rounded-lg transition-colors"
+            >
+              <span>Continue with Google</span>
+            </button>
+
+            <div className="text-center text-xs text-slate-600">
+              {authMode === 'signin' ? (
+                <>
+                  Need an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError(null);
+                      setAuthNotice(null);
+                      setAuthMode('signup');
+                    }}
+                    className="font-medium text-blue-600 hover:text-blue-700"
+                  >
+                    Create one
+                  </button>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError(null);
+                      setAuthNotice(null);
+                      setAuthMode('signin');
+                    }}
+                    className="font-medium text-blue-600 hover:text-blue-700"
+                  >
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1">
+              <p>Supported file imports: .txt, .md, .html (up to 2 MB).</p>
+              <p>Documents and collaborator access sync directly to Supabase Postgres.</p>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen h-screen flex bg-slate-50 text-slate-900 overflow-hidden">
@@ -1195,7 +1464,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleCreateDocument()}
+              onClick={() => void handleCreateDocument(false)}
               className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
             >
               <FilePlus2 className="w-4 h-4 shrink-0" />
@@ -1261,7 +1530,7 @@ export default function App() {
 
         {/* Document List */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-          {loading ? (
+          {loadingDocs ? (
             <div className="p-4 space-y-3" aria-label="Loading documents">
               {[1, 2, 3].map((idx) => (
                 <div key={idx} className="space-y-2 py-2 animate-pulse">
@@ -1279,32 +1548,42 @@ export default function App() {
                 </p>
                 <p className="text-xs text-slate-500 leading-relaxed">
                   {filter === 'shared'
-                    ? 'Documents shared with you by teammates will appear here.'
-                    : 'Create a blank document or import a .txt, .md, or .html file to begin.'}
+                    ? 'Documents shared with your email will appear here automatically.'
+                    : 'Create a blank document, load a sample draft, or import a .txt, .md, or .html file.'}
                 </p>
               </div>
               {filter !== 'shared' && (
-                <button
-                  type="button"
-                  onClick={() => void handleCreateDocument()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
-                >
-                  <FilePlus2 className="w-3.5 h-3.5" />
-                  <span>Create document</span>
-                </button>
+                <div className="flex flex-col gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateDocument(false)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    <span>Create document</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateDocument(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+                  >
+                    <span>Create sample document</span>
+                  </button>
+                </div>
               )}
             </div>
           ) : (
-            filteredDocuments.map((doc) => {
-              const isSelected = doc.id === activeDocId;
-              const role = getUserRoleForDoc(doc, activeUserId);
+            filteredDocuments.map((d) => {
+              const isSelected = d.id === activeDocId;
+              const role = getUserRoleForDoc(d, user);
               const isOwned = role === 'owner';
+              const shareCount = Array.isArray(d.shared_emails) ? d.shared_emails.length : 0;
 
               return (
                 <button
-                  key={doc.id}
+                  key={d.id}
                   type="button"
-                  onClick={() => void handleSelectDocument(doc.id)}
+                  onClick={() => void handleSelectDocument(d.id)}
                   className={`w-full text-left px-4 py-3.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
                     isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
                   }`}
@@ -1315,22 +1594,26 @@ export default function App() {
                         isSelected ? 'text-blue-950 font-semibold' : 'text-slate-900'
                       }`}
                     >
-                      {doc.title || 'Untitled Document'}
+                      {d.title || 'Untitled Document'}
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 truncate">
-                    <span className={isOwned ? 'text-slate-700 font-medium' : 'text-blue-700 font-medium'}>
+                    <span
+                      className={
+                        isOwned ? 'text-slate-700 font-medium' : 'text-blue-700 font-medium'
+                      }
+                    >
                       {isOwned
-                        ? doc.shares.length > 0
-                          ? `Owned · Shared (${doc.shares.length})`
+                        ? shareCount > 0
+                          ? `Owned · Shared (${shareCount})`
                           : 'Owned'
-                        : `Shared by ${doc.ownerName.split(' ')[0]} · ${
+                        : `Shared by ${(d.owner_name || 'Owner').split(' ')[0]} · ${
                             role === 'editor' ? 'Can edit' : 'View only'
                           }`}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-nums shrink-0">
-                      {formatRelativeTime(doc.updatedAt)}
+                      {formatRelativeTime(d.updated_at)}
                     </span>
                   </div>
                 </button>
@@ -1339,52 +1622,22 @@ export default function App() {
           )}
         </div>
 
-        {/* Account Switcher Footer (Demo Multi-User Sharing) */}
-        <div className="p-3 border-t border-slate-200 bg-slate-50/80 relative shrink-0">
-          {userMenuOpen && (
-            <div className="absolute bottom-full left-3 right-3 mb-2 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden z-50">
-              <div className="px-3 py-2 border-b border-slate-100 text-xs font-medium text-slate-500">
-                Switch active account to test sharing
-              </div>
-              <div className="divide-y divide-slate-100">
-                {users.map((u) => {
-                  const current = u.id === activeUserId;
-                  return (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => void handleSwitchUser(u.id)}
-                      className={`w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-slate-50 transition-colors ${
-                        current ? 'bg-blue-50/60' : ''
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 truncate">{u.name}</div>
-                        <div className="text-xs text-slate-500 truncate">{u.email}</div>
-                      </div>
-                      {current && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
+        {/* Authenticated User Footer */}
+        <div className="p-3 border-t border-slate-200 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 truncate">
+              {getUserDisplayName(user)}
             </div>
-          )}
-
+            <div className="text-xs text-slate-500 truncate">{user.email}</div>
+          </div>
           <button
             type="button"
-            onClick={() => setUserMenuOpen((prev) => !prev)}
-            className="w-full px-2.5 py-2 flex items-center justify-between gap-2 rounded-lg hover:bg-white border border-transparent hover:border-slate-200 transition-colors text-left"
+            onClick={() => void handleSignOut()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-white border border-transparent hover:border-slate-200 rounded-lg transition-colors shrink-0"
           >
-            <div className="min-w-0">
-              <div className="text-xs text-slate-500">Signed in as</div>
-              <div className="text-sm font-semibold text-slate-900 truncate">
-                {activeUser ? activeUser.name : 'Loading...'}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                {activeUser ? activeUser.email : ''}
-              </div>
-            </div>
-            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </aside>
@@ -1393,7 +1646,6 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 h-full">
         {/* Workspace Top Bar (3-zone layout) */}
         <header className="h-14 px-4 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-6 shrink-0">
-          {/* Zone 1: Breadcrumb & Mobile Menu */}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1414,13 +1666,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Zone 2: Quiet Metadata */}
           {activeDoc && (
             <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 whitespace-nowrap shrink-0">
               <span>
                 {isOwnerOfActiveDoc
                   ? 'Owned by you'
-                  : `Shared by ${activeDoc.ownerName} · ${
+                  : `Shared by ${activeDoc.owner_name} · ${
                       canEditActiveDoc ? 'Editor' : 'Viewer'
                     }`}
               </span>
@@ -1434,12 +1685,11 @@ export default function App() {
                   ? 'Unsaved changes'
                   : saveState === 'saved'
                   ? 'Saved'
-                  : `Updated ${formatRelativeTime(activeDoc.updatedAt)}`}
+                  : `Updated ${formatRelativeTime(activeDoc.updated_at)}`}
               </span>
             </div>
           )}
 
-          {/* Zone 3: Primary Actions */}
           <div className="flex items-center gap-2 shrink-0">
             {activeDoc && isOwnerOfActiveDoc && (
               <button
@@ -1452,9 +1702,9 @@ export default function App() {
               >
                 <Share2 className="w-4 h-4 shrink-0" />
                 <span>Share</span>
-                {activeDoc.shares.length > 0 && (
+                {activeCollaborators.length > 0 && (
                   <span className="font-mono-nums text-xs text-slate-500">
-                    ({activeDoc.shares.length})
+                    ({activeCollaborators.length})
                   </span>
                 )}
               </button>
@@ -1477,21 +1727,19 @@ export default function App() {
           </div>
         </header>
 
-        {/* Error Alert */}
         {errorBanner && (
           <div className="px-6 py-2.5 bg-red-50 border-b border-red-200 text-sm text-red-800 flex items-center justify-between gap-4 shrink-0">
-            <span>{errorBanner}</span>
+            <span className="truncate">{errorBanner}</span>
             <button
               type="button"
               onClick={() => setErrorBanner(null)}
-              className="text-red-700 hover:text-red-900 text-xs font-medium whitespace-nowrap"
+              className="text-red-700 hover:text-red-900 text-xs font-medium whitespace-nowrap shrink-0"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        {/* Active Document Workspace */}
         {!activeDoc ? (
           <main className="flex-1 flex items-center justify-center p-8">
             <div className="max-w-md text-center space-y-4">
@@ -1499,14 +1747,14 @@ export default function App() {
               <div className="space-y-1.5">
                 <h1 className="text-xl font-semibold text-slate-900">No document selected</h1>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Create a new rich-text document or import a .txt, .md, or .html file from your
-                  computer to start writing.
+                  Create a new rich-text document with TipTap, load a sample template, or import a
+                  .txt, .md, or .html file.
                 </p>
               </div>
-              <div className="flex items-center justify-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => void handleCreateDocument()}
+                  onClick={() => void handleCreateDocument(false)}
                   className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
                 >
                   <FilePlus2 className="w-4 h-4" />
@@ -1528,18 +1776,17 @@ export default function App() {
           </main>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            {/* Formatting Toolbar OR Read-Only Notice */}
             {canEditActiveDoc ? (
               <div className="px-4 sm:px-6 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-4 overflow-x-auto shrink-0">
                 <div className="flex items-center gap-1">
-                  {/* Block / Heading Level Selector */}
                   <label className="sr-only" htmlFor="block-style-select">
                     Text style
                   </label>
                   <select
                     id="block-style-select"
-                    value={formatState.block}
+                    value={currentBlockValue}
                     onChange={(e) => handleBlockChange(e.target.value)}
+                    disabled={!editor}
                     className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:border-slate-300 focus:outline-none focus:border-blue-500 mr-1.5"
                   >
                     <option value="p">Paragraph</option>
@@ -1555,12 +1802,12 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('bold');
+                      editor?.chain().focus().toggleBold().run();
                     }}
-                    aria-pressed={formatState.bold}
+                    aria-pressed={Boolean(editor?.isActive('bold'))}
                     title="Bold (Ctrl/Cmd + B)"
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                      formatState.bold
+                      editor?.isActive('bold')
                         ? 'bg-blue-50 text-blue-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -1571,12 +1818,12 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('italic');
+                      editor?.chain().focus().toggleItalic().run();
                     }}
-                    aria-pressed={formatState.italic}
+                    aria-pressed={Boolean(editor?.isActive('italic'))}
                     title="Italic (Ctrl/Cmd + I)"
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                      formatState.italic
+                      editor?.isActive('italic')
                         ? 'bg-blue-50 text-blue-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -1587,12 +1834,12 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('underline');
+                      editor?.chain().focus().toggleUnderline().run();
                     }}
-                    aria-pressed={formatState.underline}
+                    aria-pressed={Boolean(editor?.isActive('underline'))}
                     title="Underline (Ctrl/Cmd + U)"
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                      formatState.underline
+                      editor?.isActive('underline')
                         ? 'bg-blue-50 text-blue-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -1606,12 +1853,12 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('insertUnorderedList');
+                      editor?.chain().focus().toggleBulletList().run();
                     }}
-                    aria-pressed={formatState.unorderedList}
+                    aria-pressed={Boolean(editor?.isActive('bulletList'))}
                     title="Bulleted list"
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                      formatState.unorderedList
+                      editor?.isActive('bulletList')
                         ? 'bg-blue-50 text-blue-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -1622,12 +1869,12 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('insertOrderedList');
+                      editor?.chain().focus().toggleOrderedList().run();
                     }}
-                    aria-pressed={formatState.orderedList}
+                    aria-pressed={Boolean(editor?.isActive('orderedList'))}
                     title="Numbered list"
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                      formatState.orderedList
+                      editor?.isActive('orderedList')
                         ? 'bg-blue-50 text-blue-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -1639,23 +1886,25 @@ export default function App() {
 
                   <button
                     type="button"
+                    disabled={!editor?.can().undo()}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('undo');
+                      editor?.chain().focus().undo().run();
                     }}
                     title="Undo"
-                    className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 transition-colors"
                   >
                     <Undo2 className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
+                    disabled={!editor?.can().redo()}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('redo');
+                      editor?.chain().focus().redo().run();
                     }}
                     title="Redo"
-                    className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 transition-colors"
                   >
                     <Redo2 className="w-4 h-4" />
                   </button>
@@ -1663,9 +1912,9 @@ export default function App() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      execCommand('removeFormat');
+                      editor?.chain().focus().unsetAllMarks().clearNodes().run();
                     }}
-                    title="Clear inline formatting"
+                    title="Clear formatting"
                     className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
                   >
                     <RemoveFormatting className="w-4 h-4" />
@@ -1689,7 +1938,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Owner Delete Control */}
                 {isOwnerOfActiveDoc && (
                   <div className="flex items-center gap-2 shrink-0">
                     {confirmDeleteId === activeDoc.id ? (
@@ -1730,8 +1978,8 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span>
-                    Read-only access · Shared by <strong>{activeDoc.ownerName}</strong>. Switch
-                    accounts in the sidebar or request editor access to make changes.
+                    Read-only access · Shared by <strong>{activeDoc.owner_name}</strong>. Request
+                    editor access from the owner to make changes.
                   </span>
                 </div>
               </div>
@@ -1740,7 +1988,6 @@ export default function App() {
             {/* Document Canvas */}
             <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-10 bg-slate-50">
               <div className="max-w-[820px] mx-auto bg-white border border-slate-200 rounded-xl shadow-xs px-6 sm:px-12 py-8 sm:py-12 min-h-[calc(100%-1rem)] flex flex-col">
-                {/* Editable Title + Clean Metadata */}
                 <div className="pb-6 mb-6 border-b border-slate-100 space-y-2">
                   <input
                     type="text"
@@ -1752,43 +1999,29 @@ export default function App() {
                     className="w-full text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 focus:outline-none bg-transparent"
                   />
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
-                    <span>Owner: {activeDoc.ownerName}</span>
-                    {activeDoc.sourceFileName && (
+                    <span>Owner: {activeDoc.owner_name}</span>
+                    {activeDoc.source_file_name && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>Imported from {activeDoc.sourceFileName}</span>
+                        <span>Imported from {activeDoc.source_file_name}</span>
                       </>
                     )}
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-nums">{editorStats.words} words</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-nums">{editorStats.chars} chars</span>
-                    {activeDoc.shares.length > 0 && (
+                    {activeCollaborators.length > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>
-                          Shared with{' '}
-                          {activeDoc.shares.map((s) => s.name.split(' ')[0]).join(', ')}
-                        </span>
+                        <span>Shared with {activeCollaborators.length}</span>
                       </>
                     )}
                   </div>
                 </div>
 
-                {/* Rich-Text ContentEditable Surface */}
-                <div
-                  ref={editorRef}
-                  contentEditable={canEditActiveDoc}
-                  suppressContentEditableWarning
-                  onInput={handleEditorInput}
-                  onKeyUp={syncFormatState}
-                  onMouseUp={syncFormatState}
-                  data-placeholder="Start writing your document, or format headings and lists using the toolbar above..."
-                  aria-label="Document body"
-                  className={`doc-editor font-prose flex-1 focus:outline-none text-slate-800 min-h-[420px] ${
-                    !canEditActiveDoc ? 'cursor-default select-text' : ''
-                  }`}
-                />
+                <div className="flex-1">
+                  <EditorContent editor={editor} />
+                </div>
               </div>
             </main>
           </div>
@@ -1819,7 +2052,6 @@ export default function App() {
             </div>
 
             <form onSubmit={(e) => void handleImportSubmit(e)} className="p-6 space-y-5">
-              {/* Supported Types Notice */}
               <div className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
                 <strong className="text-slate-800">Supported file types:</strong> Plain Text (
                 <code className="font-mono-nums">.txt</code>), Markdown (
@@ -1828,7 +2060,6 @@ export default function App() {
                 italic, and lists are converted into editable rich text.
               </div>
 
-              {/* Dropzone */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1873,7 +2104,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Import Destination */}
               <div className="space-y-2">
                 <span className="block text-xs font-medium text-slate-700">Import action</span>
                 <div className="space-y-2">
@@ -1982,9 +2212,7 @@ export default function App() {
                 >
                   Share &ldquo;{activeDoc.title}&rdquo;
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Owner: {activeDoc.ownerName} · {activeDoc.ownerEmail}
-                </p>
+                <p className="text-xs text-slate-500">Owner: {activeDoc.owner_name}</p>
               </div>
               <button
                 type="button"
@@ -1997,32 +2225,23 @@ export default function App() {
             </div>
 
             <div className="p-6 space-y-5">
-              {/* Add Collaborator Form */}
               <form onSubmit={(e) => void handleGrantShare(e)} className="space-y-3">
                 <label
                   htmlFor="share-email-input"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Grant access to a workspace member
+                  Grant access by email (up to {MAX_COLLABORATORS} collaborators)
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     id="share-email-input"
                     type="email"
-                    list="workspace-user-emails"
                     value={shareEmail}
                     onChange={(e) => setShareEmail(e.target.value)}
-                    placeholder="Enter teammate email..."
+                    placeholder="colleague@example.com"
                     required
                     className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                   />
-                  <datalist id="workspace-user-emails">
-                    {shareableUsers.map((u) => (
-                      <option key={u.id} value={u.email}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </datalist>
 
                   <select
                     value={shareRole}
@@ -2042,23 +2261,6 @@ export default function App() {
                     Grant access
                   </button>
                 </div>
-
-                {/* Quick-add buttons for teammates not yet added */}
-                {shareableUsers.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-500">
-                    <span>Available accounts:</span>
-                    {shareableUsers.map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => setShareEmail(u.email)}
-                        className="text-blue-700 hover:underline font-medium"
-                      >
-                        {u.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </form>
 
               {shareError && (
@@ -2067,7 +2269,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Collaborators List */}
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
                   <Users className="w-3.5 h-3.5 text-slate-500" />
@@ -2075,13 +2276,12 @@ export default function App() {
                 </div>
 
                 <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
-                  {/* Owner Row */}
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-900 truncate">
-                        {activeDoc.ownerName}
+                        {activeDoc.owner_name}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">{activeDoc.ownerEmail}</div>
+                      <div className="text-xs text-slate-500 truncate">{user.email}</div>
                     </div>
                     <span className="text-xs font-medium text-slate-600 shrink-0 inline-flex items-center gap-1">
                       <UserCheck className="w-3.5 h-3.5" />
@@ -2089,29 +2289,29 @@ export default function App() {
                     </span>
                   </div>
 
-                  {/* Shared Users */}
-                  {activeDoc.shares.length === 0 ? (
+                  {activeCollaborators.length === 0 ? (
                     <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
-                      Only you can access this document. Add a teammate above to share it.
+                      Only you can access this document. Add an email above to share it.
                     </div>
                   ) : (
-                    activeDoc.shares.map((share) => (
+                    activeCollaborators.map((collab) => (
                       <div
-                        key={share.userId}
+                        key={collab.email}
                         className="px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-slate-900 truncate">
-                            {share.name}
+                            {collab.email}
                           </div>
-                          <div className="text-xs text-slate-500 truncate">{share.email}</div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <select
-                            value={share.role}
+                            value={collab.role}
                             disabled={shareBusy}
-                            onChange={(e) => void handleUpdateShareRole(share.email, e.target.value)}
-                            aria-label={`Permission for ${share.name}`}
+                            onChange={(e) =>
+                              void handleUpdateShareRole(collab.email, e.target.value)
+                            }
+                            aria-label={`Permission for ${collab.email}`}
                             className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white text-slate-700 focus:outline-none focus:border-blue-500"
                           >
                             <option value="viewer">Viewer</option>
@@ -2120,7 +2320,7 @@ export default function App() {
                           <button
                             type="button"
                             disabled={shareBusy}
-                            onClick={() => void handleRevokeShare(share.userId)}
+                            onClick={() => void handleRevokeShare(collab.email)}
                             className="text-xs font-medium text-slate-500 hover:text-red-700 px-2 py-1 rounded-md hover:bg-red-50 transition-colors"
                           >
                             Revoke
@@ -2135,7 +2335,7 @@ export default function App() {
 
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-4">
               <span className="text-xs text-slate-500">
-                Switch accounts in the sidebar to preview shared access.
+                Collaborators sign in with their email to access shared documents.
               </span>
               <button
                 type="button"
@@ -2149,5 +2349,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <DocumentWorkspace />
+    </ErrorBoundary>
   );
 }
